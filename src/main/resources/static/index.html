@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>LAN File Share</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    body {
+      font-family: 'Inter', sans-serif;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      background-color: #f9fafb;
+    }
+    @media(min-width: 768px) {
+      body {
+        flex-direction: row;
+      }
+    }
+    .sidebar {
+      background-color: #1f2937;
+      color: #f9fafb;
+      padding: 20px;
+      width: 100%;
+    }
+    @media(min-width: 768px) {
+      .sidebar {
+        width: 280px;
+        height: 100vh;
+      }
+    }
+    .sidebar h2 {
+      margin-bottom: 16px;
+      font-size: 1.25rem;
+    }
+    .peer-list {
+      max-height: 50vh;
+      overflow-y: auto;
+      margin-bottom: 16px;
+    }
+    .peer-card {
+      background: #374151;
+      padding: 10px;
+      margin-bottom: 8px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background .2s;
+    }
+    .peer-card:hover {
+      background: #4b5563;
+    }
+    .peer-card.active {
+      border: 2px solid #3b82f6;
+    }
+    .main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      background: #f3f4f6;
+      min-height: 100vh;
+    }
+    .header {
+      background: white;
+      padding: 16px 24px;
+      border-bottom: 1px solid #e5e7eb;
+      font-weight: 600;
+      font-size: 1.2rem;
+      text-align: center;
+    }
+    .content {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      padding: 20px;
+      gap: 20px;
+    }
+    @media(min-width: 768px) {
+      .content {
+        flex-direction: row;
+      }
+    }
+    .controls, .logs {
+      background: white;
+      border-radius: 8px;
+      padding: 20px;
+      overflow-y: auto;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
+    }
+    .controls {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    @media(min-width: 768px) {
+      .controls {
+        width: 360px;
+      }
+    }
+    .controls input[type="text"],
+    .controls input[type="file"],
+    .controls button {
+      padding: 12px;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+      font-size: 1rem;
+    }
+    .controls button {
+      background: #3b82f6;
+      color: white;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background .2s;
+    }
+    .controls button:hover {
+      background: #2563eb;
+    }
+    .progress-container {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    progress {
+      width: 100%;
+      height: 14px;
+      border-radius: 7px;
+    }
+    .logs {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      width: 100%;
+    }
+    .log-entry {
+      max-width: 100%;
+      padding: 10px 14px;
+      border-radius: 12px;
+      display: inline-block;
+      word-break: break-word;
+      font-size: 0.95rem;
+    }
+    .log-entry.info {
+      background: #e5e7eb;
+      align-self: center;
+    }
+    .log-entry.send {
+      background: #dbeafe;
+      align-self: flex-end;
+    }
+    .log-entry.receive {
+      background: #d1fae5;
+      align-self: flex-start;
+    }
+  </style>
+</head>
+<body>
+  <div class="sidebar">
+    <h2>Peers</h2>
+    <div id="peers" class="peer-list">No peers yet</div>
+    <button id="connectBtn">Connect & Announce</button>
+  </div>
+
+  <div class="main">
+    <div class="header">LAN File Share</div>
+    <div class="content">
+      <div class="controls">
+        <input type="text" id="nameInput" placeholder="Your device name" />
+        <input type="file" id="fileInput" />
+        <button id="sendBtn">Send File</button>
+        <div class="progress-container">
+          <label>Send Progress:</label>
+          <progress id="sendProgress" value="0" max="100"></progress>
+        </div>
+        <div class="progress-container">
+          <label>Receive Progress:</label>
+          <progress id="receiveProgress" value="0" max="100"></progress>
+        </div>
+      </div>
+      <div id="log" class="logs"></div>
+    </div>
+  </div>
+
+  <script>
+  (function(){
+    function uuidv4() {
+      return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{
+        const r=Math.random()*16|0, v=c==='x'?r:(r&0x3|0x8);
+        return v.toString(16);
+      });
+    }
+
+    const connectBtn = document.getElementById('connectBtn');
+    const nameInput = document.getElementById('nameInput');
+    const peersDiv = document.getElementById('peers');
+    const fileInput = document.getElementById('fileInput');
+    const sendBtn = document.getElementById('sendBtn');
+    const sendProgress = document.getElementById('sendProgress');
+    const receiveProgress = document.getElementById('receiveProgress');
+    const logDiv = document.getElementById('log');
+
+    let socket, deviceId, deviceName, peers = {};
+    let pc, dc;
+
+    function log(msg, type='info') {
+      const d = document.createElement('div');
+      d.textContent = msg;
+      d.className = 'log-entry ' + type;
+      logDiv.append(d);
+      logDiv.scrollTop = logDiv.scrollHeight;
+    }
+
+    function renderPeers() {
+      peersDiv.innerHTML = '';
+      if (!Object.keys(peers).length) {
+        peersDiv.textContent = 'No peers yet';
+        return;
+      }
+      Object.entries(peers).forEach(([id,name])=>{
+        const c = document.createElement('div');
+        c.textContent = name;
+        c.className = 'peer-card' + (socket.activePeer===id?' active':'');
+        c.onclick = () => {
+          socket.activePeer=id;
+          renderPeers();
+        };
+        peersDiv.append(c);
+      });
+    }
+
+    connectBtn.onclick = () => {
+      deviceName = nameInput.value.trim() || 'Anonymous';
+      deviceId = uuidv4();
+      socket = new WebSocket(`ws://${location.hostname}:8080/ws`);
+      socket.activePeer = null;
+
+      socket.onopen = () => {
+        socket.send(JSON.stringify({type:'peer-announce',id:deviceId,name:deviceName}));
+        log(`Connected as “${deviceName}”`);
+      };
+
+      socket.onmessage = ev => {
+        const msg = JSON.parse(ev.data);
+        if (msg.type==='peer-announce' && msg.id!==deviceId) {
+          peers[msg.id] = msg.name;
+          renderPeers();
+          log(`Peer joined: ${msg.name}`, 'info');
+        } else if (msg.to===deviceId) handleSignal(msg);
+      };
+    };
+
+    sendBtn.onclick = async () => {
+      const peerId = socket.activePeer;
+      if (!peerId) return alert('Select a peer first');
+      const file = fileInput.files[0];
+      if (!file) return alert('Choose a file');
+
+      pc = new RTCPeerConnection();
+      dc = pc.createDataChannel('file');
+
+      pc.onicecandidate = ({candidate}) => {
+        if (candidate) socket.send(JSON.stringify({type:'ice',candidate,from:deviceId,to:peerId}));
+      };
+
+      dc.onopen = () => {
+        const chunkSize = 64*1024;
+        const total = Math.ceil(file.size/chunkSize);
+        let offset=0, index=0;
+        const reader = new FileReader();
+
+        reader.onload = () => {
+          const data = new Uint8Array(reader.result);
+          const header = JSON.stringify({filename:file.name,index,total});
+          const hb = new TextEncoder().encode(header);
+          const buf = new ArrayBuffer(4+hb.byteLength+data.byteLength);
+          const view = new DataView(buf);
+          view.setUint32(0,hb.byteLength,true);
+          new Uint8Array(buf,4,hb.byteLength).set(hb);
+          new Uint8Array(buf,4+hb.byteLength).set(data);
+
+          dc.send(buf);
+          log(`Sent chunk ${index+1}/${total}`,'send');
+          sendProgress.value = ((index+1)/total)*100;
+
+          offset+=chunkSize; index++;
+          if (offset<file.size)
+            reader.readAsArrayBuffer(file.slice(offset,offset+chunkSize));
+        };
+        reader.readAsArrayBuffer(file.slice(0,chunkSize));
+      };
+
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      socket.send(JSON.stringify({type:'offer',offer,from:deviceId,to:peerId}));
+      log('Offer sent','send');
+    };
+
+    async function handleSignal(msg) {
+      if (msg.type==='offer') {
+        pc = new RTCPeerConnection();
+        pc.ondatachannel = e => {
+          dc = e.channel;
+          let incoming={filename:'',total:0,received:[],count:0};
+          dc.onmessage = ({data}) => {
+            const view = new DataView(data);
+            const hlen = view.getUint32(0,true);
+            const header = JSON.parse(new TextDecoder().decode(new Uint8Array(data,4,hlen)));
+            const chunk = new Uint8Array(data,4+hlen);
+            if (!incoming.count) {
+              incoming.total = header.total;
+              incoming.filename = header.filename;
+              incoming.received = Array(header.total);
+            }
+            incoming.received[header.index] = chunk;
+            incoming.count++;
+            log(`Received chunk ${header.index+1}/${header.total}`,'receive');
+            receiveProgress.value = (incoming.count/incoming.total)*100;
+            if (incoming.count===incoming.total) {
+              const blob = new Blob(incoming.received);
+              const a = document.createElement('a');
+              a.href = URL.createObjectURL(blob);
+              a.download = incoming.filename;
+              a.click();
+              log(`File “${incoming.filename}” received!`,'receive');
+            }
+          };
+        };
+        pc.onicecandidate = ({candidate}) => {
+          if (candidate) socket.send(JSON.stringify({type:'ice',candidate,from:deviceId,to:msg.from}));
+        };
+        await pc.setRemoteDescription(new RTCSessionDescription(msg.offer));
+        const ans = await pc.createAnswer();
+        await pc.setLocalDescription(ans);
+        socket.send(JSON.stringify({type:'answer',answer:ans,from:deviceId,to:msg.from}));
+        log('Answer sent','info');
+      }
+      else if (msg.type==='answer') {
+        await pc.setRemoteDescription(new RTCSessionDescription(msg.answer));
+        log('Connection established','info');
+      }
+      else if (msg.type==='ice') {
+        await pc.addIceCandidate(msg.candidate);
+      }
+    }
+  })();
+  </script>
+</body>
+</html>
